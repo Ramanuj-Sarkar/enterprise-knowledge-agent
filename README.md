@@ -12,8 +12,7 @@ LangSmith/Langfuse (observability + eval).
 - [x] Step 5: LangGraph agentic loop (retrieve -> evaluate -> reformulate) **done, tested (3 routing scenarios)**
 - [x] Step 6: LangSmith instrumentation + eval set **done, evaluator logic tested (7 scenarios)**
 - [x] Step 7: FastAPI + Docker **done, endpoint-tested (5 scenarios)**
-- [x] Step 8: hybrid search on Weaviate
-- [ ] Stretch: Langfuse comparison run
+- [x] Step 8: hybrid search on Weaviate **done, endpoint-tested**
 
 ## Repo Structure
 
