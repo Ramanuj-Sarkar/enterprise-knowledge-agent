@@ -26,8 +26,11 @@ from typing import TypedDict
 from langgraph.graph import StateGraph, END
 from langsmith import traceable
 from openai import OpenAI
+from opentelemetry import trace
 from sentence_transformers import SentenceTransformer
 import weaviate
+
+from telemetry import capture_content, record_llm_call, setup_tracing
 
 # reuse the naive chain's retrieval + generation building blocks
 sys.path.insert(0, str(Path(__file__).parent.parent / "rag"))
@@ -39,6 +42,8 @@ from agent_prompts import (  # noqa: E402
 
 MAX_RETRIES = 2
 JUDGE_MODEL = "gpt-4o-mini"
+
+tracer = trace.get_tracer(__name__)
 
 
 class AgentState(TypedDict):
@@ -62,34 +67,42 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
 
     @traceable(name="judge_sufficiency", run_type="chain")
     def judge_node(state: AgentState) -> AgentState:
-        prompt = build_judge_prompt(state["original_question"], state["contexts"])
-        response = openai_client.chat.completions.create(
-            model=JUDGE_MODEL,
-            messages=[
-                {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0,
-        )
-        verdict = response.choices[0].message.content.strip().upper()
-        is_sufficient = verdict.startswith("SUFFICIENT")
+        with tracer.start_as_current_span("judge_sufficiency") as span:
+            prompt = build_judge_prompt(state["original_question"], state["contexts"])
+            response = openai_client.chat.completions.create(
+                model=JUDGE_MODEL,
+                messages=[
+                    {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0,
+            )
+            verdict = response.choices[0].message.content.strip().upper()
+            is_sufficient = verdict.startswith("SUFFICIENT")
+            record_llm_call(span, JUDGE_MODEL, response)
+            span.set_attribute("agent.judge.sufficient", is_sufficient)
+            span.set_attribute("agent.attempt", state["retries"] + 1)
         trace = state["trace"] + [f"Judge verdict: {verdict}"]
         return {**state, "is_sufficient": is_sufficient, "trace": trace}
 
     @traceable(name="reformulate_query", run_type="chain")
     def reformulate_node(state: AgentState) -> AgentState:
-        prompt = build_reformulate_prompt(
-            state["original_question"], state["current_query"], state["contexts"]
-        )
-        response = openai_client.chat.completions.create(
-            model=JUDGE_MODEL,
-            messages=[
-                {"role": "system", "content": REFORMULATE_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.3,
-        )
-        new_query = response.choices[0].message.content.strip()
+        with tracer.start_as_current_span("reformulate_query") as span:
+            prompt = build_reformulate_prompt(
+                state["original_question"], state["current_query"], state["contexts"]
+            )
+            response = openai_client.chat.completions.create(
+                model=JUDGE_MODEL,
+                messages=[
+                    {"role": "system", "content": REFORMULATE_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.3,
+            )
+            new_query = response.choices[0].message.content.strip()
+            record_llm_call(span, JUDGE_MODEL, response)
+            span.set_attribute("agent.attempt", state["retries"] + 1)
+            capture_content(span, "retrieval.query", new_query)
         trace = state["trace"] + [f"Reformulated query: \"{new_query}\""]
         return {**state, "current_query": new_query, "retries": state["retries"] + 1, "trace": trace}
 
@@ -127,25 +140,38 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
 @traceable(name="agentic_rag_run", run_type="chain")
 def run_agent(question: str, weaviate_host="localhost", weaviate_port=8080,
               weaviate_grpc_port=50051) -> dict:
-    embed_model = SentenceTransformer(EMBED_MODEL)
-    openai_client = OpenAI()
-    weaviate_client = weaviate.connect_to_local(
-        host=weaviate_host, port=weaviate_port, grpc_port=weaviate_grpc_port
-    )
-    try:
-        app = make_graph(weaviate_client, openai_client, embed_model)
-        initial_state: AgentState = {
-            "original_question": question,
-            "current_query": question,
-            "contexts": [],
-            "is_sufficient": False,
-            "retries": 0,
-            "answer": "",
-            "trace": [],
-        }
-        final_state = app.invoke(initial_state)
-    finally:
-        weaviate_client.close()
+    with tracer.start_as_current_span("agent.run") as span:
+        capture_content(span, "agent.question", question)
+        with tracer.start_as_current_span("load_embedding_model"):
+            embed_model = SentenceTransformer(EMBED_MODEL)
+        openai_client = OpenAI()
+        with tracer.start_as_current_span("weaviate.connect"):
+            weaviate_client = weaviate.connect_to_local(
+                host=weaviate_host, port=weaviate_port, grpc_port=weaviate_grpc_port
+            )
+        try:
+            app = make_graph(weaviate_client, openai_client, embed_model)
+            initial_state: AgentState = {
+                "original_question": question,
+                "current_query": question,
+                "contexts": [],
+                "is_sufficient": False,
+                "retries": 0,
+                "answer": "",
+                "trace": [],
+            }
+            final_state = app.invoke(initial_state)
+        finally:
+            weaviate_client.close()
+
+        span.set_attribute("agent.retries", final_state["retries"])
+        span.set_attribute("agent.context_count", len(final_state["contexts"]))
+        # "retries_exhausted" means the answer was generated from context the
+        # judge rejected: the responses worth reviewing first.
+        span.set_attribute(
+            "agent.outcome",
+            "sufficient" if final_state["is_sufficient"] else "retries_exhausted",
+        )
 
     return final_state
 
@@ -158,6 +184,7 @@ def main():
     if not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY before running this.")
 
+    setup_tracing()
     result = run_agent(args.question)
 
     print(f"\nQuestion: {args.question}\n")

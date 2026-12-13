@@ -18,9 +18,12 @@ import os
 
 import weaviate
 from openai import OpenAI
+from opentelemetry import trace
 from sentence_transformers import SentenceTransformer
+from weaviate.classes.query import MetadataQuery
 
 from prompts import SYSTEM_PROMPT, build_user_prompt
+from telemetry import capture_content, record_llm_call, setup_tracing
 
 COLLECTION_NAME = "FilingChunk"
 EMBED_MODEL = "all-MiniLM-L6-v2"
@@ -28,47 +31,68 @@ GENERATION_MODEL = "gpt-4o-mini"
 TOP_K = 5
 HYBRID_ALPHA = 0.5  # 0 = pure keyword (BM25), 1 = pure vector
 
+tracer = trace.get_tracer(__name__)
+
 
 def retrieve_context(collection, embed_model: SentenceTransformer, question: str,
                       top_k: int = TOP_K, alpha: float = HYBRID_ALPHA) -> list[dict]:
     """Hybrid search (vector + BM25) against Weaviate, returned as plain dicts."""
-    query_vector = embed_model.encode(question).tolist()
+    with tracer.start_as_current_span("retrieve") as span:
+        span.set_attribute("retrieval.top_k", top_k)
+        span.set_attribute("retrieval.alpha", alpha)
+        capture_content(span, "retrieval.query", question)
 
-    results = collection.query.hybrid(
-        query=question,
-        vector=query_vector,
-        limit=top_k,
-        alpha=alpha,
-    )
+        with tracer.start_as_current_span("embed_query"):
+            query_vector = embed_model.encode(question).tolist()
 
-    contexts = []
-    for obj in results.objects:
-        contexts.append({
-            "ticker": obj.properties["ticker"],
-            "doc_id": obj.properties["doc_id"],
-            "chunk_id": obj.properties["chunk_id"],
-            "text": obj.properties["text"],
-            "score": obj.metadata.score if obj.metadata else None,
-        })
+        with tracer.start_as_current_span("weaviate.hybrid_search"):
+            results = collection.query.hybrid(
+                query=question,
+                vector=query_vector,
+                limit=top_k,
+                alpha=alpha,
+                # without this Weaviate returns no scores
+                return_metadata=MetadataQuery(score=True),
+            )
+
+        contexts = []
+        for obj in results.objects:
+            contexts.append({
+                "ticker": obj.properties["ticker"],
+                "doc_id": obj.properties["doc_id"],
+                "chunk_id": obj.properties["chunk_id"],
+                "text": obj.properties["text"],
+                "score": obj.metadata.score if obj.metadata else None,
+            })
+
+        span.set_attribute("retrieval.result_count", len(contexts))
+        span.set_attribute("retrieval.tickers", sorted({c["ticker"] for c in contexts}))
+        span.set_attribute("retrieval.chunk_ids", [str(c["chunk_id"]) for c in contexts])
+        scores = [c["score"] for c in contexts if c["score"] is not None]
+        if scores:
+            span.set_attribute("retrieval.top_score", max(scores))
     return contexts
 
 
 def generate_answer(client: OpenAI, question: str, contexts: list[dict],
                      model: str = GENERATION_MODEL) -> str:
-    if not contexts:
-        return "No relevant context was retrieved, so I can't answer this confidently."
+    with tracer.start_as_current_span("generate_answer") as span:
+        span.set_attribute("agent.context_count", len(contexts))
+        if not contexts:
+            return "No relevant context was retrieved, so I can't answer this confidently."
 
-    user_prompt = build_user_prompt(question, contexts)
+        user_prompt = build_user_prompt(question, contexts)
 
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=0.1,  # keep answers grounded, not creative
-    )
-    return response.choices[0].message.content
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.1,  # keep answers grounded, not creative
+        )
+        record_llm_call(span, model, response)
+        return response.choices[0].message.content
 
 
 def answer_question(question: str, weaviate_host="localhost", weaviate_port=8080,
@@ -99,6 +123,7 @@ def main():
     if not os.environ.get("OPENAI_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY before running this.")
 
+    setup_tracing()
     result = answer_question(args.question)
 
     print(f"\nQuestion: {result['question']}\n")

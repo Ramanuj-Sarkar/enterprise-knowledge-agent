@@ -1,6 +1,5 @@
 # Enterprise Knowledge Agent API - containerized FastAPI service.
-# Pulls in agent/, rag/, and api/ since the API imports run_agent from
-# the agent package, which in turn imports the naive chain from rag/.
+# Copies agent/ and api/, since the API imports run_agent from agent/.
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -12,10 +11,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY api/requirements.txt ./requirements.txt
+# CPU-only torch first: the default Linux wheels can pull in gigabytes of CUDA
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY agent/ ./agent/
-COPY rag/ ./rag/
 COPY api/ ./api/
 
 WORKDIR /app/api

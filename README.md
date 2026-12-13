@@ -222,3 +222,41 @@ hostname when set by docker-compose. That's the detail that quietly
 breaks a lot of first-time container networking setups, so worth
 mentioning if asked about it directly. Live end-to-end run (the full stack
 actually talking to real Weaviate + OpenAI) has also been done now.
+
+## Tracing with OpenTelemetry
+
+Tracing is off by default. Each question produces one trace:
+
+```
+POST /ask
+└── agent.run                 agent.retries, agent.outcome
+    ├── load_embedding_model
+    ├── weaviate.connect
+    ├── retrieve              result count, tickers, chunk ids, top score
+    │   ├── embed_query
+    │   └── weaviate.hybrid_search
+    ├── judge_sufficiency     verdict, model, token usage
+    ├── reformulate_query     (only when the judge rejects the context)
+    └── generate_answer       model, token usage
+```
+
+To print spans in the terminal, with no account needed:
+
+```bash
+OTEL_TRACES_CONSOLE=true uvicorn main:app --app-dir api --port 8000
+```
+
+To send them to Honeycomb, set your ingest key in the shell, then start the API
+(EU accounts use `https://api.eu1.honeycomb.io`):
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT="https://api.honeycomb.io"
+export OTEL_EXPORTER_OTLP_HEADERS="x-honeycomb-team=$HONEYCOMB_API_KEY"
+uvicorn main:app --app-dir api --port 8000
+```
+
+The service appears as `enterprise-knowledge-agent` (override with
+`OTEL_SERVICE_NAME`). `agent.outcome = retries_exhausted` marks answers
+generated from context the judge rejected. Question, query and document text
+stay off spans; `OTEL_CAPTURE_CONTENT=true` adds the question and search queries.
+Error spans include the exception message.

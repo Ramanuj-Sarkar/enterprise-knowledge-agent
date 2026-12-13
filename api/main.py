@@ -10,20 +10,27 @@ Usage:
     uvicorn main:app --host 0.0.0.0 --port 8000
 """
 
+import os
 import sys
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "agent"))
 from graph import run_agent  # noqa: E402
+from telemetry import setup_tracing  # noqa: E402
 
 app = FastAPI(
     title="Enterprise Knowledge Agent",
     description="Agentic RAG over SEC 10-K filings, backed by Weaviate + LangGraph.",
     version="0.1.0",
 )
+
+if setup_tracing():
+    # health checks would otherwise drown out real requests
+    FastAPIInstrumentor.instrument_app(app, excluded_urls="health")
 
 
 class AskRequest(BaseModel):
@@ -53,7 +60,13 @@ def health():
 @app.post("/ask", response_model=AskResponse)
 def ask(request: AskRequest):
     try:
-        result = run_agent(request.question)
+        result = run_agent(
+            request.question,
+            # docker-compose sets these; the defaults suit a local run
+            weaviate_host=os.environ.get("WEAVIATE_HOST", "localhost"),
+            weaviate_port=int(os.environ.get("WEAVIATE_PORT", "8080")),
+            weaviate_grpc_port=int(os.environ.get("WEAVIATE_GRPC_PORT", "50051")),
+        )
     except Exception as e:
         # Don't leak internal stack traces to callers - log server-side
         # instead in a real deployment (this is where LangSmith tracing
