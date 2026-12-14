@@ -21,6 +21,7 @@ import pandas as pd
 import weaviate
 import weaviate.classes as wvc
 from sentence_transformers import SentenceTransformer
+from weaviate.util import generate_uuid5
 
 COLLECTION_NAME = "FilingChunk"
 EMBED_MODEL = "all-MiniLM-L6-v2"   # 384-dim, fast, good enough for a demo project
@@ -70,6 +71,8 @@ def embed_and_upsert(collection, df: pd.DataFrame, model: SentenceTransformer):
                     "text": row.text,
                 },
                 vector=vector.tolist(),
+                # same chunk, same id: reloading replaces instead of duplicating
+                uuid=generate_uuid5(f"{row.ticker}/{row.chunk_id}"),
             )
 
     if collection.batch.failed_objects:

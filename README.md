@@ -37,6 +37,15 @@ enterprise-knowledge-agent/
 └── README.md
 ```
 
+## Tests
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+The tests run offline, with OpenAI, Weaviate and the embedding model faked.
+The Spark test needs Java 17 or 21.
+
 ## Quickstart (ingestion stage)
 
 ```bash
@@ -162,7 +171,7 @@ What this does:
    - **correctness** with LLM-as-judge comparing the generated answer to a
      reference answer (CORRECT / PARTIAL / INCORRECT → 1.0/0.5/0.0)
    - **groundedness** with a cheap non-LLM heuristic checking retrieval
-     actually returned context, separate from generation quality. For the
+     returned context from the company asked about, separate from generation quality. For the
      trap question specifically, it checks the agent *refused* to answer
      confidently rather than hallucinating.
 

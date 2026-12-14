@@ -50,6 +50,9 @@ CHUNK_SIZE_WORDS = 300      # target words per chunk
 CHUNK_OVERLAP_WORDS = 50    # overlap between consecutive chunks
 
 
+CURLY_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
 def strip_html(raw_text: str) -> str:
     """Strip HTML tags/boilerplate from a raw filing document."""
     if not raw_text:
@@ -59,14 +62,18 @@ def strip_html(raw_text: str) -> str:
         text = soup.get_text(separator=" ")
     else:
         text = raw_text
-    # collapse whitespace, drop non-printable junk common in EDGAR dumps
+    # straighten curly quotes, drop control/zero-width junk common in EDGAR
+    # dumps (other non-ASCII text is kept), then collapse whitespace
+    text = text.translate(CURLY_QUOTES)
+    text = re.sub(r"[\x00-\x1F\x7F-\x9F\u200B-\u200F\uFEFF]", " ", text)
     text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"[^\x20-\x7E]", " ", text)
     return text.strip()
 
 
 def chunk_text(text: str, chunk_size=CHUNK_SIZE_WORDS, overlap=CHUNK_OVERLAP_WORDS):
     """Split cleaned text into overlapping word-count chunks."""
+    if overlap >= chunk_size:
+        raise ValueError(f"overlap ({overlap}) must be smaller than chunk_size ({chunk_size})")
     words = text.split()
     if not words:
         return []
@@ -138,7 +145,14 @@ def main():
     # Do NOT .cache()/.persist() this frame: the in-memory columnar cache
     # buffers a whole batch of these multi-MB blobs (and clones each one for
     # column stats), which is itself an OOM.
-    raw_rdd = spark.sparkContext.wholeTextFiles(str(input_dir))
+    # A filing folder holds both primary-document (the 10-K itself) and
+    # full-submission.txt (the same 10-K plus exhibits). Reading both repeats
+    # text and chunk ids, so use full-submission only when it is all there is.
+    has_primary = {p.parent.name for p in input_dir.rglob("primary-document.*")}
+    raw_rdd = spark.sparkContext.wholeTextFiles(str(input_dir)).filter(
+        lambda kv: not (kv[0].endswith("/full-submission.txt")
+                        and kv[0].split("/")[-2] in has_primary)
+    )
     file_count = raw_rdd.count()
     n_parts = max(file_count, spark.sparkContext.defaultParallelism)
     raw_df = raw_rdd.toDF(["file_path", "raw_text"]).repartition(n_parts)

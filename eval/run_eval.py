@@ -4,7 +4,7 @@ LangSmith, using two custom evaluators:
 
   - correctness: LLM-as-judge comparing the agent's answer to a reference
     answer (catches wrong/hallucinated facts)
-  - groundedness: checks whether the retrieved context actually mentions
+  - groundedness: checks whether any retrieved chunk comes from
     the ticker the question was about (catches retrieval failures
     specifically, separate from generation quality)
 
@@ -24,6 +24,7 @@ Usage:
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -37,6 +38,13 @@ from graph import run_agent  # noqa: E402
 
 DATASET_NAME = "sec-filings-agent-eval"
 JUDGE_MODEL = "gpt-4o-mini"
+
+# ways the agent says it can't answer (matched on lowercased text)
+REFUSAL = re.compile(
+    r"\b(can't|cannot|unable to) (answer|determine)\b"
+    r"|\b(not sufficient|not enough information|insufficient (context|information)|don't have)\b"
+    r"|\b(do|does) not (contain|provide|include)( \w+){0,2} information\b"
+)
 
 
 def load_eval_set(path: str) -> list[dict]:
@@ -75,6 +83,7 @@ def target(inputs: dict) -> dict:
         "answer": result["answer"],
         "trace": result["trace"],
         "num_context_chunks": len(result["contexts"]),
+        "tickers": sorted({c["ticker"] for c in result["contexts"]}),
         "retries": result["retries"],
     }
 
@@ -113,20 +122,19 @@ def groundedness_evaluator(run: Run, example: Example) -> dict:
     Cheap heuristic (no LLM call) - separates retrieval failures from
     generation failures, which matters for debugging which step to fix."""
     expected_ticker = example.outputs.get("ticker", "N/A")
-    num_chunks = run.outputs.get("num_context_chunks", 0)
 
     if expected_ticker == "N/A":
         # the deliberate off-topic trap question - score based on whether
         # the agent avoided a confident wrong answer
-        answer = run.outputs.get("answer", "").lower()
-        avoided_hallucination = any(
-            phrase in answer for phrase in ["can't answer", "cannot answer", "not sufficient", "don't have"]
-        )
+        answer = run.outputs.get("answer", "").lower().replace("\u2019", "'")
+        avoided_hallucination = bool(REFUSAL.search(answer))
         return {"key": "groundedness", "score": 1.0 if avoided_hallucination else 0.0,
                 "comment": "off-topic trap question - checking for graceful refusal"}
 
-    score = 1.0 if num_chunks > 0 else 0.0
-    return {"key": "groundedness", "score": score, "comment": f"{num_chunks} chunks retrieved"}
+    tickers = run.outputs.get("tickers", [])
+    score = 1.0 if expected_ticker in tickers else 0.0
+    return {"key": "groundedness", "score": score,
+            "comment": f"expected {expected_ticker}, retrieved {tickers}"}
 
 
 def main():
