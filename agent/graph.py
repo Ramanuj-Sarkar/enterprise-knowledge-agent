@@ -45,6 +45,10 @@ from agent_prompts import (  # noqa: E402
 from citations import extract_citations, parse_support_verdicts, split_by_existence  # noqa: E402
 
 MAX_RETRIES = 2
+UNVERIFIED_CONTEXT_NOTE = (
+    "Note: after {n} search attempts the retrieved passages were not judged "
+    "sufficient to answer this question, so treat this answer as unverified."
+)
 # gpt-6.1-terra rejects a custom temperature, so none of the calls below set one
 JUDGE_MODEL = "gpt-6.1-terra"
 
@@ -162,6 +166,9 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
             bad = sorted(set(nonexistent) | set(unsupported))
             answer += ("\n\nCitation check warning: " + ", ".join(f"[{n}]" for n in bad)
                        + " could not be verified against the retrieved passages.")
+        if not state["is_sufficient"] and contexts:
+            answer += "\n\n" + UNVERIFIED_CONTEXT_NOTE.format(n=state["retries"] + 1)
+            trace = trace + ["Context was never judged sufficient; flagged the answer as unverified."]
         return {**state, "answer": answer, "citation_check": check, "trace": trace}
 
     def route_after_judge(state: AgentState) -> str:

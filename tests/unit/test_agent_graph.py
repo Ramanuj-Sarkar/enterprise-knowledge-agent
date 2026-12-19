@@ -37,8 +37,14 @@ class AgentRoutingTest(unittest.TestCase):
         state = self.run_agent("INSUFFICIENT", "q2", "INSUFFICIENT", "q3", "INSUFFICIENT", "best effort")
         self.assertEqual(state["retries"], graph.MAX_RETRIES)
         self.assertFalse(state["is_sufficient"])
-        self.assertEqual(state["answer"], "best effort")
+        self.assertTrue(state["answer"].startswith("best effort"))
+        self.assertIn("not judged sufficient", state["answer"])
+        self.assertIn("after 3 search attempts", state["answer"])
         self.assertEqual(self.searched(), [QUESTION, "q2", "q3"])
+
+    def test_sufficient_answer_carries_no_unverified_note(self):
+        state = self.run_agent("SUFFICIENT", "plain answer")
+        self.assertEqual(state["answer"], "plain answer")
 
     def test_judge_and_answer_use_the_original_question(self):
         self.run_agent("INSUFFICIENT", "rewritten", "SUFFICIENT", "answer")

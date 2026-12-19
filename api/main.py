@@ -49,6 +49,7 @@ class AskResponse(BaseModel):
     answer: str
     sources: list[Source]
     retries: int
+    context_sufficient: bool | None = None  # False: retries ran out, answer is best-effort
     citation_status: str | None = None  # verified | failed | uncited
     trace: list[str]
 
@@ -82,6 +83,7 @@ def ask(request: AskRequest):
             for c in result["contexts"]
         ],
         retries=result["retries"],
+        context_sufficient=result.get("is_sufficient"),
         citation_status=result.get("citation_check", {}).get("status"),
         trace=result["trace"],
     )
