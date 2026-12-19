@@ -179,6 +179,14 @@ context, trap question refused-correctly vs. hallucinated) and the
 dataset create-vs-reuse logic, all against mocks. Live run still needs a
 LangSmith API key and a populated Weaviate index.
 
+### Using Weaviate Cloud instead of local Docker
+
+Set `WEAVIATE_URL` (the cluster's REST endpoint) and `WEAVIATE_API_KEY`
+(e.g. in `.env`, which is gitignored). When `WEAVIATE_URL` is set, the loader,
+chain, agent and API all connect to that cluster; when it's unset they use the
+local container. A new cluster is empty, so re-run `load_weaviate.py` against
+it. Weaviate Cloud sandbox clusters are deleted after a period of inactivity.
+
 ## Quickstart (full stack: API + Weaviate via Docker)
 
 ```bash

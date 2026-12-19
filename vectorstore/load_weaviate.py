@@ -10,11 +10,16 @@ Prereqs:
     docker compose up -d          # starts Weaviate on localhost:8080
     pip install -r requirements.txt
 
+    # or, for Weaviate Cloud, set instead of running docker:
+    export WEAVIATE_URL=https://<cluster>.weaviate.cloud
+    export WEAVIATE_API_KEY=...
+
 Usage:
     python load_weaviate.py --input ../data/processed
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +27,9 @@ import weaviate
 import weaviate.classes as wvc
 from sentence_transformers import SentenceTransformer
 from weaviate.util import generate_uuid5
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent"))
+from weaviate_conn import connect  # noqa: E402
 
 COLLECTION_NAME = "FilingChunk"
 EMBED_MODEL = "all-MiniLM-L6-v2"   # 384-dim, fast, good enough for a demo project
@@ -111,7 +119,7 @@ def main():
     df = load_chunks(args.input)
     model = SentenceTransformer(EMBED_MODEL)
 
-    client = weaviate.connect_to_local(host=args.host, port=args.port, grpc_port=args.grpc_port)
+    client = connect(args.host, args.port, args.grpc_port)
     try:
         collection = get_or_create_collection(client)
         embed_and_upsert(collection, df, model)

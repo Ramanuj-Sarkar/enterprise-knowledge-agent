@@ -32,6 +32,7 @@ import weaviate
 
 from companies import detect_ticker
 from telemetry import capture_content, record_llm_call, setup_tracing
+from weaviate_conn import connect
 
 # reuse the naive chain's retrieval + generation building blocks
 sys.path.insert(0, str(Path(__file__).parent.parent / "rag"))
@@ -201,9 +202,7 @@ def run_agent(question: str, weaviate_host="localhost", weaviate_port=8080,
             embed_model = SentenceTransformer(EMBED_MODEL)
         openai_client = OpenAI()
         with tracer.start_as_current_span("weaviate.connect"):
-            weaviate_client = weaviate.connect_to_local(
-                host=weaviate_host, port=weaviate_port, grpc_port=weaviate_grpc_port
-            )
+            weaviate_client = connect(weaviate_host, weaviate_port, weaviate_grpc_port)
         try:
             app = make_graph(weaviate_client, openai_client, embed_model)
             initial_state: AgentState = {

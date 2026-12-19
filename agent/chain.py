@@ -24,6 +24,7 @@ from weaviate.classes.query import Filter, MetadataQuery
 
 from prompts import SYSTEM_PROMPT, build_user_prompt
 from telemetry import capture_content, record_llm_call, setup_tracing
+from weaviate_conn import connect
 
 COLLECTION_NAME = "FilingChunk"
 EMBED_MODEL = "all-MiniLM-L6-v2"
@@ -108,9 +109,7 @@ def answer_question(question: str, weaviate_host="localhost", weaviate_port=8080
     embed_model = SentenceTransformer(EMBED_MODEL)
     openai_client = OpenAI()  # reads OPENAI_API_KEY from env
 
-    client = weaviate.connect_to_local(
-        host=weaviate_host, port=weaviate_port, grpc_port=weaviate_grpc_port
-    )
+    client = connect(weaviate_host, weaviate_port, weaviate_grpc_port)
     try:
         collection = client.collections.get(COLLECTION_NAME)
         contexts = retrieve_context(collection, embed_model, question)

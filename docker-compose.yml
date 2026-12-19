@@ -36,6 +36,9 @@ services:
       WEAVIATE_HOST: weaviate   # container-to-container, not localhost
       WEAVIATE_PORT: 8080
       WEAVIATE_GRPC_PORT: 50051
+      # set both (e.g. in .env) to use Weaviate Cloud instead of the local container
+      WEAVIATE_URL: ${WEAVIATE_URL:-}
+      WEAVIATE_API_KEY: ${WEAVIATE_API_KEY:-}
       # tracing: passed through only when set in your shell
       OTEL_EXPORTER_OTLP_ENDPOINT:
       OTEL_EXPORTER_OTLP_HEADERS:
