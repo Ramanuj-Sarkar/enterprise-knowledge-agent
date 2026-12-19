@@ -45,6 +45,7 @@ from agent_prompts import (  # noqa: E402
 from citations import extract_citations, parse_support_verdicts, split_by_existence  # noqa: E402
 
 MAX_RETRIES = 2
+# gpt-6.1-terra rejects a custom temperature, so none of the calls below set one
 JUDGE_MODEL = "gpt-6.1-terra"
 
 tracer = trace.get_tracer(__name__)
@@ -88,7 +89,6 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
                     {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0,
             )
             verdict = response.choices[0].message.content.strip().upper()
             is_sufficient = verdict.startswith("SUFFICIENT")
@@ -110,7 +110,6 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
                     {"role": "system", "content": REFORMULATE_SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.3,
             )
             new_query = response.choices[0].message.content.strip()
             record_llm_call(span, JUDGE_MODEL, response)
@@ -141,7 +140,6 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
                         {"role": "system", "content": CITATION_CHECK_SYSTEM_PROMPT},
                         {"role": "user", "content": prompt},
                     ],
-                    temperature=0,
                 )
                 record_llm_call(span, JUDGE_MODEL, response)
                 verdicts = parse_support_verdicts(response.choices[0].message.content)
