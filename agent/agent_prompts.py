@@ -2,15 +2,24 @@ JUDGE_SYSTEM_PROMPT = """You judge whether retrieved context passages are
 sufficient to answer a question about SEC 10-K filings. Respond with
 EXACTLY one word: "SUFFICIENT" or "INSUFFICIENT". Context is insufficient
 if it's off-topic, too vague, or missing the specific fact the question
-asks for."""
+asks for. Each passage is labeled with the company (ticker) whose filing it
+came from. If the question is about a specific company, passages from any
+other company do not count toward sufficiency, even if they look relevant."""
 
 
-def build_judge_prompt(question: str, contexts: list[dict]) -> str:
+def build_judge_prompt(question: str, contexts: list[dict],
+                       target_ticker: str | None = None) -> str:
     if not contexts:
         return f'Question: "{question}"\n\nContext: (nothing retrieved)\n\nIs this sufficient?'
 
-    sources_block = "\n\n".join(f"[{i+1}] {c['text']}" for i, c in enumerate(contexts))
-    return f'Question: "{question}"\n\nRetrieved context:\n{sources_block}\n\nIs this sufficient to answer the question?'
+    sources_block = "\n\n".join(
+        f"[{i+1}] (Ticker: {c.get('ticker', 'unknown')})\n{c['text']}"
+        for i, c in enumerate(contexts)
+    )
+    target = (f"The question is about {target_ticker}; only passages with "
+              f"Ticker: {target_ticker} count.\n\n" if target_ticker else "")
+    return (f'Question: "{question}"\n\n{target}Retrieved context:\n{sources_block}'
+            "\n\nIs this sufficient to answer the question?")
 
 
 REFORMULATE_SYSTEM_PROMPT = """You rewrite search queries to improve

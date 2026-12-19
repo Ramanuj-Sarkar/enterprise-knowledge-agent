@@ -60,5 +60,42 @@ class AgentRoutingTest(unittest.TestCase):
         self.assertTrue(self.weaviate.closed)
 
 
+class TickerScopingTest(unittest.TestCase):
+    def run_agent(self, question, objects, *replies):
+        self.llm = FakeOpenAI(*replies)
+        self.collection = FakeSearchCollection(objects)
+        with mock.patch.object(graph, "OpenAI", return_value=self.llm), \
+             mock.patch.object(graph, "SentenceTransformer", return_value=FakeEmbedder()), \
+             mock.patch.object(graph.weaviate, "connect_to_local",
+                               return_value=FakeWeaviate(self.collection)):
+            return graph.run_agent(question)
+
+    def test_named_company_filters_retrieval(self):
+        state = self.run_agent("What drove Apple's Services revenue?", [chunk("AAPL")],
+                               "SUFFICIENT", "answer")
+        self.assertEqual(state["target_ticker"], "AAPL")
+        self.assertIsNotNone(self.collection.queries[0]["filters"])
+
+    def test_no_company_means_no_filter(self):
+        self.run_agent(QUESTION, [chunk("AAPL")], "SUFFICIENT", "answer")
+        self.assertIsNone(self.collection.queries[0]["filters"])
+
+    def test_comparison_is_not_filtered(self):
+        state = self.run_agent("Compare Apple and Microsoft cloud revenue", [chunk()],
+                               "SUFFICIENT", "answer")
+        self.assertIsNone(state["target_ticker"])
+
+    def test_wrong_company_chunks_are_dropped_even_if_search_returns_them(self):
+        state = self.run_agent("What are Apple's segments?", [chunk("MSFT")],
+                               "INSUFFICIENT", "q2", "INSUFFICIENT", "q3", "INSUFFICIENT", "ans")
+        self.assertEqual(state["contexts"], [])
+
+    def test_judge_prompt_names_the_target_company_and_labels_tickers(self):
+        self.run_agent("What are Apple's segments?", [chunk("AAPL")], "SUFFICIENT", "answer")
+        judge_prompt = self.llm.user_prompts()[0]
+        self.assertIn("only passages with Ticker: AAPL count", judge_prompt)
+        self.assertIn("(Ticker: AAPL)", judge_prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

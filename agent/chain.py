@@ -20,7 +20,7 @@ import weaviate
 from openai import OpenAI
 from opentelemetry import trace
 from sentence_transformers import SentenceTransformer
-from weaviate.classes.query import MetadataQuery
+from weaviate.classes.query import Filter, MetadataQuery
 
 from prompts import SYSTEM_PROMPT, build_user_prompt
 from telemetry import capture_content, record_llm_call, setup_tracing
@@ -35,11 +35,16 @@ tracer = trace.get_tracer(__name__)
 
 
 def retrieve_context(collection, embed_model: SentenceTransformer, question: str,
-                      top_k: int = TOP_K, alpha: float = HYBRID_ALPHA) -> list[dict]:
-    """Hybrid search (vector + BM25) against Weaviate, returned as plain dicts."""
+                      top_k: int = TOP_K, alpha: float = HYBRID_ALPHA,
+                      ticker: str | None = None) -> list[dict]:
+    """Hybrid search (vector + BM25) against Weaviate, returned as plain dicts.
+
+    If ticker is given, only chunks from that company's filings are searched."""
     with tracer.start_as_current_span("retrieve") as span:
         span.set_attribute("retrieval.top_k", top_k)
         span.set_attribute("retrieval.alpha", alpha)
+        if ticker:
+            span.set_attribute("retrieval.ticker_filter", ticker)
         capture_content(span, "retrieval.query", question)
 
         with tracer.start_as_current_span("embed_query"):
@@ -51,6 +56,7 @@ def retrieve_context(collection, embed_model: SentenceTransformer, question: str
                 vector=query_vector,
                 limit=top_k,
                 alpha=alpha,
+                filters=Filter.by_property("ticker").equal(ticker) if ticker else None,
                 # without this Weaviate returns no scores
                 return_metadata=MetadataQuery(score=True),
             )

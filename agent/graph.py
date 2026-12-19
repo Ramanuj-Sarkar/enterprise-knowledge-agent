@@ -30,6 +30,7 @@ from opentelemetry import trace
 from sentence_transformers import SentenceTransformer
 import weaviate
 
+from companies import detect_ticker
 from telemetry import capture_content, record_llm_call, setup_tracing
 
 # reuse the naive chain's retrieval + generation building blocks
@@ -49,6 +50,7 @@ tracer = trace.get_tracer(__name__)
 class AgentState(TypedDict):
     original_question: str
     current_query: str
+    target_ticker: str | None  # company the question names, if exactly one
     contexts: list[dict]
     is_sufficient: bool
     retries: int
@@ -61,14 +63,21 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
 
     @traceable(name="retrieve", run_type="retriever")
     def retrieve_node(state: AgentState) -> AgentState:
-        contexts = retrieve_context(collection, embed_model, state["current_query"])
+        contexts = retrieve_context(
+            collection, embed_model, state["current_query"], ticker=state["target_ticker"]
+        )
+        # defence in depth: never keep a chunk from a company the question didn't ask about
+        if state["target_ticker"]:
+            contexts = [c for c in contexts if c["ticker"] == state["target_ticker"]]
         trace = state["trace"] + [f"Retrieved {len(contexts)} chunks for query: \"{state['current_query']}\""]
         return {**state, "contexts": contexts, "trace": trace}
 
     @traceable(name="judge_sufficiency", run_type="chain")
     def judge_node(state: AgentState) -> AgentState:
         with tracer.start_as_current_span("judge_sufficiency") as span:
-            prompt = build_judge_prompt(state["original_question"], state["contexts"])
+            prompt = build_judge_prompt(
+                state["original_question"], state["contexts"], state["target_ticker"]
+            )
             response = openai_client.chat.completions.create(
                 model=JUDGE_MODEL,
                 messages=[
@@ -154,6 +163,7 @@ def run_agent(question: str, weaviate_host="localhost", weaviate_port=8080,
             initial_state: AgentState = {
                 "original_question": question,
                 "current_query": question,
+                "target_ticker": detect_ticker(question),
                 "contexts": [],
                 "is_sufficient": False,
                 "retries": 0,
