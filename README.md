@@ -1,6 +1,6 @@
 # Enterprise Knowledge Agent
 
-An agentic RAG system over SEC 10-K filings built to close specific gaps in my knowledge:
+An agentic RAG system over SEC 10-K filings built with
 PySpark (scalable data processing), Weaviate (vector store), and
 LangSmith/Langfuse (observability + eval).
 
@@ -119,9 +119,7 @@ scoring hallucination rate.
 
 I unit-tested `retrieve_context` and `generate_answer` against mocked
 Weaviate/OpenAI responses (retrieval formatting, prompt assembly, message
-shape sent to OpenAI, and the empty-context guard all pass). The live
-integration still needs a real run against my running Weaviate instance
-and an API key.
+shape sent to OpenAI, and the empty-context guard all pass).
 
 ## Quickstart (agentic loop)
 
@@ -181,12 +179,6 @@ context, trap question refused-correctly vs. hallucinated) and the
 dataset create-vs-reuse logic, all against mocks. Live run still needs a
 LangSmith API key and a populated Weaviate index.
 
-**Why this is the artifact worth screen-sharing:** it's the piece that
-turns "I built a RAG system" into "I can show you it's 85% correct and
-tell you exactly which failure mode is dragging that number down", which
-is what the JD's "AI observability & evaluation" line is actually asking
-for.
-
 ## Quickstart (full stack: API + Weaviate via Docker)
 
 ```bash
@@ -227,9 +219,7 @@ healthy request/response schema, a 502 (not a crash) with no leaked
 internal error detail when the agent throws, and 422 validation on empty
 or missing `question`. I also unit-tested that `WEAVIATE_HOST` correctly
 resolves to `localhost` for local dev and to the `weaviate` container
-hostname when set by docker-compose. That's the detail that quietly
-breaks a lot of first-time container networking setups, so worth
-mentioning if asked about it directly. Live end-to-end run (the full stack
+hostname when set by docker-compose. Live end-to-end run (the full stack
 actually talking to real Weaviate + OpenAI) has also been done now.
 
 ## Tracing with OpenTelemetry
