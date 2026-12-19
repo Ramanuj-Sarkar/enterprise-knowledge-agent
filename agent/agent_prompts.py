@@ -42,3 +42,23 @@ def build_reformulate_prompt(original_question: str, previous_query: str,
         f"{context_note}\n\n"
         "Write one improved search query."
     )
+
+
+CITATION_CHECK_SYSTEM_PROMPT = """You check citations in an answer about SEC
+10-K filings. For each cited passage, decide whether that passage actually
+supports the claim(s) the answer attributes to it. Reply with one line per
+passage, exactly "[n]: SUPPORTED" or "[n]: UNSUPPORTED", and nothing else.
+A passage that is merely on topic but does not contain the claimed fact is
+UNSUPPORTED."""
+
+
+def build_citation_check_prompt(question: str, answer: str, contexts: list[dict],
+                                cited: list[int]) -> str:
+    passages = "\n\n".join(
+        f"[{n}] (Ticker: {contexts[n-1]['ticker']})\n{contexts[n-1]['text']}" for n in cited
+    )
+    return (
+        f'Question: "{question}"\n\nAnswer:\n{answer}\n\n'
+        f"Cited passages:\n{passages}\n\n"
+        "For each cited passage, is the claim attributed to it supported?"
+    )

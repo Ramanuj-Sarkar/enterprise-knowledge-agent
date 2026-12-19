@@ -10,6 +10,7 @@ RESULT = {
     "answer": "Five product lines [1].",
     "contexts": [{"ticker": "AAPL", "doc_id": "d", "chunk_id": "d-0", "text": "secret text", "score": None}],
     "retries": 1,
+    "citation_check": {"status": "verified"},
     "trace": ["Retrieved 1 chunks"],
 }
 
@@ -31,6 +32,7 @@ class ApiTest(unittest.TestCase):
             "answer": "Five product lines [1].",
             "sources": [{"ticker": "AAPL", "doc_id": "d", "chunk_id": "d-0", "score": None}],
             "retries": 1,
+            "citation_status": "verified",
             "trace": ["Retrieved 1 chunks"],
         })
 

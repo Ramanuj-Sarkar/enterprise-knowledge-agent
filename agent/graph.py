@@ -1,6 +1,6 @@
 """
 Agentic RAG loop built on LangGraph: retrieve -> judge -> (reformulate ->
-retrieve)* -> generate.
+retrieve)* -> generate -> verify citations.
 
 This wraps the naive chain from rag/chain.py with one extra piece of
 reasoning: after retrieving, an LLM call judges whether the context is
@@ -39,10 +39,12 @@ from chain import retrieve_context, generate_answer, COLLECTION_NAME, EMBED_MODE
 from agent_prompts import (  # noqa: E402
     JUDGE_SYSTEM_PROMPT, build_judge_prompt,
     REFORMULATE_SYSTEM_PROMPT, build_reformulate_prompt,
+    CITATION_CHECK_SYSTEM_PROMPT, build_citation_check_prompt,
 )
+from citations import extract_citations, parse_support_verdicts, split_by_existence  # noqa: E402
 
 MAX_RETRIES = 2
-JUDGE_MODEL = "gpt-4o-mini"
+JUDGE_MODEL = "gpt-6.1-terra"
 
 tracer = trace.get_tracer(__name__)
 
@@ -55,6 +57,7 @@ class AgentState(TypedDict):
     is_sufficient: bool
     retries: int
     answer: str
+    citation_check: dict  # {status, cited, nonexistent, unsupported}
     trace: list[str]  # human-readable log of what the agent decided, for demoing
 
 
@@ -121,6 +124,47 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
         trace = state["trace"] + ["Generated final answer."]
         return {**state, "answer": answer, "trace": trace}
 
+    @traceable(name="verify_citations", run_type="chain")
+    def verify_node(state: AgentState) -> AgentState:
+        """Check every [n] in the answer exists, then that the passage supports the claim."""
+        answer, contexts = state["answer"], state["contexts"]
+        cited = extract_citations(answer)
+        valid, nonexistent = split_by_existence(cited, len(contexts))
+        unsupported: list[int] = []
+        with tracer.start_as_current_span("verify_citations") as span:
+            if valid:
+                prompt = build_citation_check_prompt(state["original_question"], answer, contexts, valid)
+                response = openai_client.chat.completions.create(
+                    model=JUDGE_MODEL,
+                    messages=[
+                        {"role": "system", "content": CITATION_CHECK_SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0,
+                )
+                record_llm_call(span, JUDGE_MODEL, response)
+                verdicts = parse_support_verdicts(response.choices[0].message.content)
+                # a citation the checker didn't vouch for counts as unsupported
+                unsupported = [n for n in valid if not verdicts.get(n, False)]
+            if not cited:
+                status = "uncited"  # e.g. an honest "the context doesn't say"
+            elif nonexistent or unsupported:
+                status = "failed"
+            else:
+                status = "verified"
+            span.set_attribute("agent.citations.status", status)
+            span.set_attribute("agent.citations.count", len(cited))
+        check = {"status": status, "cited": cited, "nonexistent": nonexistent,
+                 "unsupported": unsupported}
+        trace = state["trace"] + [f"Citation check: {status}"
+                                  + (f" (nonexistent {nonexistent}, unsupported {unsupported})"
+                                     if status == "failed" else "")]
+        if status == "failed":
+            bad = sorted(set(nonexistent) | set(unsupported))
+            answer += ("\n\nCitation check warning: " + ", ".join(f"[{n}]" for n in bad)
+                       + " could not be verified against the retrieved passages.")
+        return {**state, "answer": answer, "citation_check": check, "trace": trace}
+
     def route_after_judge(state: AgentState) -> str:
         if state["is_sufficient"]:
             return "generate"
@@ -133,6 +177,7 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
     graph.add_node("judge", judge_node)
     graph.add_node("reformulate", reformulate_node)
     graph.add_node("generate", generate_node)
+    graph.add_node("verify", verify_node)
 
     graph.set_entry_point("retrieve")
     graph.add_edge("retrieve", "judge")
@@ -141,7 +186,8 @@ def make_graph(weaviate_client, openai_client: OpenAI, embed_model: SentenceTran
         "reformulate": "reformulate",
     })
     graph.add_edge("reformulate", "retrieve")
-    graph.add_edge("generate", END)
+    graph.add_edge("generate", "verify")
+    graph.add_edge("verify", END)
 
     return graph.compile()
 
@@ -168,12 +214,14 @@ def run_agent(question: str, weaviate_host="localhost", weaviate_port=8080,
                 "is_sufficient": False,
                 "retries": 0,
                 "answer": "",
+                "citation_check": {},
                 "trace": [],
             }
             final_state = app.invoke(initial_state)
         finally:
             weaviate_client.close()
 
+        span.set_attribute("agent.citations", final_state["citation_check"].get("status", "none"))
         span.set_attribute("agent.retries", final_state["retries"])
         span.set_attribute("agent.context_count", len(final_state["contexts"]))
         # "retries_exhausted" means the answer was generated from context the

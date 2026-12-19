@@ -49,6 +49,7 @@ class AskResponse(BaseModel):
     answer: str
     sources: list[Source]
     retries: int
+    citation_status: str | None = None  # verified | failed | uncited
     trace: list[str]
 
 
@@ -81,5 +82,6 @@ def ask(request: AskRequest):
             for c in result["contexts"]
         ],
         retries=result["retries"],
+        citation_status=result.get("citation_check", {}).get("status"),
         trace=result["trace"],
     )
